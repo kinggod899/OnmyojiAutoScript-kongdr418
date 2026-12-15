@@ -1,0 +1,70 @@
+name: Sync from kongdr418/OnmyojiAutoScript
+
+on:
+  schedule:
+    # 每 6 小时同步一次（UTC 23 分，即北京时间 02:23 / 08:23 / 14:23 / 20:23）
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-from-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mirror all branches and tags from upstream
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM: kongdr418/OnmyojiAutoScript
+          TARGET: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/${TARGET}.git" work
+          cd work
+          git remote add upstream "https://github.com/${UPSTREAM}.git"
+          git fetch --prune upstream '+refs/heads/*:refs/remotes/upstream/*' '+refs/tags/*:refs/tags/*'
+
+          synced=0
+          for branch in $(git for-each-ref --format='%(refname:lstrip=3)' refs/remotes/upstream); do
+            up_sha="$(git rev-parse "refs/remotes/upstream/${branch}")"
+
+            if git show-ref --verify --quiet "refs/remotes/origin/${branch}"; then
+              local_sha="$(git rev-parse "refs/remotes/origin/${branch}")"
+
+              if [ "${local_sha}" = "${up_sha}" ] || git merge-base --is-ancestor "${up_sha}" "${local_sha}"; then
+                echo "[${branch}] already up to date (local ahead or equal)"
+                continue
+              fi
+
+              git checkout -q -B "${branch}" "${local_sha}"
+              if git merge-base --is-ancestor "${local_sha}" "${up_sha}"; then
+                # 本地没有独有提交，直接快进到上游
+                git reset --hard -q "${up_sha}"
+              else
+                # 本地有独有提交（例如本同步工作流本身），变基到上游之上
+                if base="$(git merge-base "${local_sha}" "${up_sha}")"; then
+                  git rebase --onto "${up_sha}" "${base}" "${branch}"
+                else
+                  git rebase --onto "${up_sha}" --root "${branch}"
+                fi
+              fi
+            else
+              git checkout -q -B "${branch}" "${up_sha}"
+            fi
+
+            git push --force origin "refs/heads/${branch}:refs/heads/${branch}"
+            synced=$((synced + 1))
+          done
+
+          git push --force --tags origin
+
+          echo "Synced ${synced} branch(es) from ${UPSTREAM}."
