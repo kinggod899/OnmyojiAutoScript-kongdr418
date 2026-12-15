@@ -19,7 +19,8 @@ jobs:
     steps:
       - name: Mirror all branches and tags from upstream
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 用带 workflow 权限的令牌推送（内置 GITHUB_TOKEN 无权更新 .github/workflows 下的文件）
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
           UPSTREAM: kongdr418/OnmyojiAutoScript
           TARGET: ${{ github.repository }}
         run: |
